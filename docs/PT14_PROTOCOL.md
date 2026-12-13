@@ -117,7 +117,7 @@ Only on PT14WifOnly (type 20): `(0x80,0x96)` NTP control, `(0x80,0x97)`,
 - auto DST on, NTP `cz.pool.ntp.org`, window mode 0.0 (off)
 - min on-minutes 1, PZ mode 1, keyboard-lock temp 18.0, 2478 operating hours
 - program "Program 1": Mon–Fri & Sun 05:30 comfort / 08:00 eco / 18:00 party /
-  22:00 eco; Sat unchanged
+  22:00 eco; Sat 05:30 comfort / 08:00 eco
 - fw 17.05 rejects the two fw≥17.17 reads with `(0x37,0xDD)` echoing the type
 
 ## Probe tool

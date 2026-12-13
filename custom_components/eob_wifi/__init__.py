@@ -14,6 +14,7 @@ from .const import (
     API_DEVICES_WITH_FCM,
     API_LOGIN,
     BASE_SERVER_URL,
+    DEVICE_TYPES_PT14,
     DOMAIN,
     DEVICE_TYPES_USED_IN_APP,
     LOGGER,
@@ -108,7 +109,10 @@ class EOBWifiCoordinator(DataUpdateCoordinator):
                 unique_id = device.get("uniqueIdentifier")
                 mqtt_pass = device.get("mqttPass")
                 if unique_id and mqtt_pass:
-                    await self.mqtt_manager.add_device(device)
+                    client = await self.mqtt_manager.add_device(device)
+                    if client is not None and device.get("deviceType") in DEVICE_TYPES_PT14:
+                        # initial full read: state, settings, weekly program
+                        client.send_read_all()
 
         await self.mqtt_manager.request_all_states()
 
@@ -141,6 +145,62 @@ class EOBWifiCoordinator(DataUpdateCoordinator):
     def _merge_mqtt_state(self, device: dict) -> None:
         """Merge MQTT push state into device dict when REST API returns no data."""
         device_id = device.get("deviceId")
+        dtype = device.get("deviceType")
+        if dtype in DEVICE_TYPES_PT14:
+            self._merge_pt14_state(device)
+            return
+        self._merge_ts11_state(device)
+
+    def _merge_pt14_state(self, device: dict) -> None:
+        """Merge decoded PT14 base64-protocol state into the device dict."""
+        device_id = device.get("deviceId")
+        st = self.mqtt_manager.get_pt14_state(device_id)
+        if not st:
+            return
+
+        LOGGER.debug(
+            "PT14 device %s: actual=%s desired=%s auto=%s off=%s output=%s program=%s",
+            device.get("name"), st.get("actualTemp"), st.get("desiredTemp"),
+            st.get("isAuto"), st.get("isOffMode"), st.get("isOutputOn"),
+            st.get("programName"),
+        )
+
+        therm = device.setdefault("thermData", {})
+        therm["actualTemp"] = st.get("actualTemp")
+        therm["desiredTemp"] = st.get("desiredTemp")
+
+        # The chained read-all carries the weekly program; if it has not been
+        # received yet (e.g. the response raced the first refresh), ask again.
+        if not st.get("programList"):
+            client = self.mqtt_manager.get_client(device_id)
+            if client is not None:
+                client.send_read_all()
+
+        # Map the PT14 program modes onto the temp values read from the device
+        mode_temp = {
+            "moon": st.get("moonTemp"),
+            "sun": st.get("sunTemp"),
+            "party": st.get("partyTemp"),
+        }
+        program_list = st.get("programList") or []
+        for day in program_list:
+            for slot in day.get("slots", []):
+                slot["temperature"] = mode_temp.get(slot.get("mode"))
+        therm["programList"] = program_list
+        therm["programName"] = st.get("programName")
+
+        is_on = not st.get("isOffMode", False)
+        device.setdefault("thermSettings", {}).update(
+            {"isAuto": st.get("isAuto"), "isSwitchedOn": is_on}
+        )
+        device.setdefault("deviceData", {})["isSwitchedOn"] = is_on
+
+        # full decoded state as attributes for diagnostics
+        device["pt14State"] = {
+            k: v for k, v in st.items() if k != "programList"
+        }
+
+    def _merge_ts11_state(self, device: dict) -> None:
         mqtt_state = self.mqtt_manager.get_state(device_id)
         if not mqtt_state:
             return

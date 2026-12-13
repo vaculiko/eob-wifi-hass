@@ -20,6 +20,7 @@ from .const import (
     ATTR_IS_ANALOG_MODE,
     DEVICE_TYPE_NAMES,
     DEVICE_TYPE_THERMOSTATS,
+    DEVICE_TYPES_PT14,
     DOMAIN,
     MANUFACTURER,
     MODE_AUTO,
@@ -70,6 +71,10 @@ class EOBThermostat(CoordinatorEntity, ClimateEntity):
         self._attr_unique_id = f"eob_wifi_{self._device_id}"
         self._attr_name = device.get("name", f"EOB Thermostat {self._device_id}")
         dtype = device.get("deviceType")
+        self._is_pt14 = dtype in DEVICE_TYPES_PT14
+        if self._is_pt14:
+            # read-only phase for PT14: no target-temperature / mode writes yet
+            self._attr_supported_features = ClimateEntityFeature(0)
         self._attr_device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, str(self._device_id))},
             name=device.get("name", f"EOB {self._device_id}"),
@@ -133,9 +138,9 @@ class EOBThermostat(CoordinatorEntity, ClimateEntity):
     @property
     def hvac_mode(self) -> HVACMode | None:
         therm = self._get_therm_data()
-        if therm.get("isSwitchedOn") is False:
-            return HVACMode.OFF
         therm_settings = self._get_therm_settings()
+        if therm.get("isSwitchedOn") is False or therm_settings.get("isSwitchedOn") is False:
+            return HVACMode.OFF
         if therm_settings.get("isAuto") is True:
             return HVACMode.AUTO
         return HVACMode.HEAT
@@ -149,6 +154,11 @@ class EOBThermostat(CoordinatorEntity, ClimateEntity):
         if not d:
             return {}
         attrs = {}
+        if self._is_pt14:
+            pt14_state = d.get("pt14State")
+            if pt14_state:
+                attrs["pt14_state"] = pt14_state
+            return attrs
         mqtt_state = d.get("mqttState")
         if mqtt_state:
             attrs["mqtt_raw_state"] = mqtt_state
@@ -163,6 +173,12 @@ class EOBThermostat(CoordinatorEntity, ClimateEntity):
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is None:
             return
+        if self._is_pt14:
+            _LOGGER.warning(
+                "PT14 %s: temperature writes are not enabled yet (read-only)",
+                self._device_id,
+            )
+            return
 
         mqtt = self.coordinator.mqtt_manager
         ok = await mqtt.set_thermostat_temp(self._device_id, temp, self._get_is_analog_mode())
@@ -174,6 +190,12 @@ class EOBThermostat(CoordinatorEntity, ClimateEntity):
             await self._refresh()
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        if self._is_pt14:
+            _LOGGER.warning(
+                "PT14 %s: hvac mode writes are not enabled yet (read-only)",
+                self._device_id,
+            )
+            return
         mode = HVAC_MAP_REVERSE.get(hvac_mode, MODE_AUTO)
         mqtt = self.coordinator.mqtt_manager
         ok = False

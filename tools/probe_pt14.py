@@ -312,8 +312,10 @@ def parse_device_message(data: bytes) -> list[dict]:
     t1, t2 = data[0], data[1]
     out = []
     if (t1, t2) == (0xFF, 0xFF):
-        # chained response: sequence of inner 4-byte-header frames
-        payload = data[HEADER_LEN:]
+        # chained response: inner 4-byte-header frames; msgId echoed when the
+        # request had one (len_hi bit 3 set -> 6-byte header)
+        start = HEADER_LEN if (data[2] & 0x08) else 4
+        payload = data[start:]
         off = 0
         while off + 4 <= len(payload):
             inner_len = payload[off + 3]  # low byte; high byte ignored (<256)

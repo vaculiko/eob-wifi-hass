@@ -72,6 +72,12 @@ DEVICE_TYPE_RELAYS = [
     DEVICE_TYPE_PT14_WIF_ONLY,
 ]
 
+# PT14 devices use the base64 MQTT transport (see pt14_protocol.py)
+DEVICE_TYPES_PT14 = [
+    DEVICE_TYPE_PT14,
+    DEVICE_TYPE_PT14_WIF_ONLY,
+]
+
 # Devices that support the TS11-style attenuation/comfortable temperature
 # settings (inner multi-read fields 0x0D/0x0E). PT14 does not expose these.
 DEVICE_TYPE_TS11_SETTINGS = [

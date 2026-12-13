@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import EOBWifiCoordinator
-from .const import DEVICE_TYPE_NAMES, DOMAIN, MANUFACTURER
+from .const import DEVICE_TYPE_NAMES, DEVICE_TYPES_PT14, DOMAIN, MANUFACTURER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,6 +23,9 @@ async def async_setup_entry(
     coordinator: EOBWifiCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = []
     for device in coordinator.devices:
+        if device.get("deviceType") in DEVICE_TYPES_PT14:
+            # PT14 gets a climate entity instead; its relay is the heater output
+            continue
         entities.append(EOBSwitch(coordinator, device))
     if entities:
         async_add_entities(entities)

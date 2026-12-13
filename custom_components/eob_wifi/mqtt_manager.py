@@ -8,7 +8,9 @@ from typing import Any, Callable
 
 import paho.mqtt.client as mqtt
 
+from . import pt14_protocol as pt14
 from .const import (
+    DEVICE_TYPES_PT14,
     DOMAIN,
     LOGGER,
     MQTT_BROKER_HOST,
@@ -138,6 +140,8 @@ class DeviceMqttClient:
         self._device_type = device.get("deviceType")
         self._unique_id = device.get("uniqueIdentifier")
         self._mqtt_pass = device.get("mqttPass")
+        self._is_pt14 = self._device_type in DEVICE_TYPES_PT14
+        self._pt14_state: dict = {}
 
         if not self._unique_id or not self._mqtt_pass:
             raise ValueError(f"Device {self._device_id} missing MQTT credentials")
@@ -195,6 +199,10 @@ class DeviceMqttClient:
 
     def _on_message(self, client, userdata, msg) -> None:
         data = bytes(msg.payload)
+        if self._is_pt14:
+            # PT14 payloads are base64-encoded ASCII with a different framing
+            self.hass.loop.call_soon_threadsafe(self._process_pt14_message, data)
+            return
         LOGGER.debug(
             "MQTT message for device %s: type=0x%02X%02X msgId=%d len=%d payload=%s",
             self._device_id, data[0] if len(data) > 0 else 0,
@@ -207,6 +215,34 @@ class DeviceMqttClient:
             return
         msg_id = (data[2] << 8) | data[3]
         self.hass.loop.call_soon_threadsafe(self._process_response, msg_id, data)
+
+    def _process_pt14_message(self, raw: bytes) -> None:
+        data = pt14.decode_b64(raw)
+        if data is None or len(data) < pt14.HEADER_LEN:
+            LOGGER.debug(
+                "PT14 message for device %s is not base64/too short: %s",
+                self._device_id, raw[:40],
+            )
+            return
+        responses = pt14.parse_message(data)
+        LOGGER.debug(
+            "PT14 recv for device %s: decoded=%s responses=%s",
+            self._device_id, data.hex(), [r.get("type") for r in responses],
+        )
+        for response in responses:
+            if response.get("type", "").startswith("error"):
+                LOGGER.warning(
+                    "PT14 device %s reported %s (rejected 0x%s)",
+                    self._device_id, response["type"],
+                    response.get("rejectedRequest", "?"),
+                )
+            pt14.merge_responses([response], self._pt14_state)
+        LOGGER.debug(
+            "PT14 state for device %s: %s", self._device_id, self._pt14_state
+        )
+
+    def get_pt14_state(self) -> dict:
+        return dict(self._pt14_state)
 
     def _process_response(self, msg_id: int, data: bytes) -> None:
         future = self._response_futures.pop(msg_id, None)
@@ -306,9 +342,28 @@ class DeviceMqttClient:
         self._client.publish(self._pub_topic, full_msg)
 
     def send_multi_read(self) -> None:
+        if self._is_pt14:
+            # periodic poll: cheap single state read (0x80,0x02)
+            self._publish_pt14(pt14.build_state_read(self._next_msg_id()))
+            return
         payload = _build_multi_read_payload()
         self.publish_fire_and_forget(0x10, 0x0A, payload)
         LOGGER.debug("Multi-read sent for device %s", self._device_id)
+
+    def _publish_pt14(self, frame: bytes) -> None:
+        if not self._connected.is_set():
+            LOGGER.warning("MQTT not connected for device %s", self._device_id)
+            return
+        wire = pt14.encode_b64(frame)
+        LOGGER.debug("PT14 send for device %s: frame=%s b64=%s",
+                     self._device_id, frame.hex(), wire)
+        self._client.publish(self._pub_topic, wire)
+
+    def send_read_all(self) -> None:
+        """Chained read-all (state, settings, weekly program) — PT14 only."""
+        if not self._is_pt14:
+            return
+        self._publish_pt14(pt14.build_read_all(self._next_msg_id()))
 
     def set_raw_message_callback(self, callback: Callable[[bytes], None]) -> None:
         self._raw_message_callback = callback
@@ -373,6 +428,12 @@ class MqttManager:
         client = self.get_client(device_id)
         if client is None:
             return False
+        if client._is_pt14:
+            LOGGER.warning(
+                "PT14 %s: temperature write not enabled yet (read-only phase)",
+                device_id,
+            )
+            return False
         payload = _build_therm_data_payload(temperature, is_analog_mode)
         client.publish_fire_and_forget(0x10, 0x0B, payload)
         return True
@@ -380,6 +441,12 @@ class MqttManager:
     async def set_relay_state(self, device_id: int, turn_on: bool) -> bool:
         client = self.get_client(device_id)
         if client is None:
+            return False
+        if client._is_pt14:
+            LOGGER.warning(
+                "PT14 %s: relay write not enabled yet (read-only phase)",
+                device_id,
+            )
             return False
         payload = _build_output_on_payload(turn_on)
         client.publish_fire_and_forget(0x10, 0x02, payload)
@@ -390,6 +457,12 @@ class MqttManager:
     ) -> bool:
         client = self.get_client(device_id)
         if client is None:
+            return False
+        if client._is_pt14:
+            LOGGER.warning(
+                "PT14 %s: mode write not enabled yet (read-only phase)",
+                device_id,
+            )
             return False
         should_ignore = mode == "off"
         payload = _build_status_payload(
@@ -405,6 +478,9 @@ class MqttManager:
         client = self.get_client(device_id)
         if client is None:
             return False
+        if client._is_pt14:
+            LOGGER.warning("PT14 %s: program write not enabled yet", device_id)
+            return False
         client.publish_program_write(program_data)
         return True
 
@@ -412,5 +488,13 @@ class MqttManager:
         client = self.get_client(device_id)
         if client is None:
             return False
+        if client._is_pt14:
+            # program data arrives via the chained read-all instead
+            client.send_read_all()
+            return True
         client.request_programs()
         return True
+
+    def get_pt14_state(self, device_id: int) -> dict:
+        client = self._clients.get(device_id)
+        return client.get_pt14_state() if client else {}
