@@ -61,11 +61,22 @@ SUPPORTED_MODELS = ["TS11", "U2", "PT14", "PT14WIFONLY"]
 DEVICE_TYPE_THERMOSTATS = [
     DEVICE_TYPE_TS11_WIFI,
     DEVICE_TYPE_U2,
+    # PT14 is a hysteresis thermostat with a 16 A relay output; it is exposed
+    # both as a climate entity and as a switch (see DEVICE_TYPE_RELAYS).
+    DEVICE_TYPE_PT14,
+    DEVICE_TYPE_PT14_WIF_ONLY,
 ]
 
 DEVICE_TYPE_RELAYS = [
     DEVICE_TYPE_PT14,
     DEVICE_TYPE_PT14_WIF_ONLY,
+]
+
+# Devices that support the TS11-style attenuation/comfortable temperature
+# settings (inner multi-read fields 0x0D/0x0E). PT14 does not expose these.
+DEVICE_TYPE_TS11_SETTINGS = [
+    DEVICE_TYPE_TS11_WIFI,
+    DEVICE_TYPE_U2,
 ]
 
 TS11_VARIANT_NOT_SPECIFIED = 0

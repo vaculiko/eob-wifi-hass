@@ -17,7 +17,7 @@ from .const import (
     ATTENUATION_TEMP_DEFAULT,
     COMFORTABLE_TEMP_DEFAULT,
     DEVICE_TYPE_NAMES,
-    DEVICE_TYPE_THERMOSTATS,
+    DEVICE_TYPE_TS11_SETTINGS,
     DOMAIN,
     MANUFACTURER,
     TEMP_MAX,
@@ -37,7 +37,9 @@ async def async_setup_entry(
     entities = []
     for device in coordinator.devices:
         dtype = device.get("deviceType")
-        if dtype in DEVICE_TYPE_THERMOSTATS or _is_analog_mode(device):
+        # Attenuation/comfortable temperature only exists on TS11-type
+        # thermostats (multi-read fields 0x0D/0x0E); PT14 has no such fields.
+        if dtype in DEVICE_TYPE_TS11_SETTINGS or _is_analog_mode(device):
             entities.append(EOBAttenuationTemperature(coordinator, device))
             entities.append(EOBComfortableTemperature(coordinator, device))
     if entities:
